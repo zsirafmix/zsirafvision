@@ -247,6 +247,24 @@
   </div>
 
   <!-- Report Modal for Red Button -->
+  <!-- v4.8: nézettségi statisztika (keresőbe: stat) -->
+  <div class="modal-backdrop" id="viewstats-modal">
+    <div class="modal-content vs-box">
+      <div class="modal-header">
+        <h3>📊 NÉZETTSÉGI STATISZTIKA</h3>
+        <button class="modal-close-btn" id="btn-close-viewstats" title="Bezárás">✕</button>
+      </div>
+      <div class="vs-body" id="vs-body">
+        <form class="vs-pin" id="vs-pin-form">
+          <label for="vs-pin-input">PIN kód:</label>
+          <input type="password" id="vs-pin-input" inputmode="numeric" autocomplete="off" maxlength="32">
+          <button type="submit" class="vs-btn">BELÉPÉS</button>
+        </form>
+        <div id="vs-content"></div>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="report-modal">
     <div class="modal-content report-modal-box">
       <div class="modal-header">
@@ -320,7 +338,7 @@
       <div class="modal-header">
         <div class="help-header-title-group">
           <h3 data-i18n="helpModalTitle">❓ HASZNÁLATI ÚTMUTATÓ & SÚGÓ</h3>
-          <span class="help-version-pill">v4.6.1</span>
+          <span class="help-version-pill">v4.8.0</span>
         </div>
         <div class="help-header-actions">
           <select id="help-lang-select" class="drawer-lang-select" title="Language / Nyelv">

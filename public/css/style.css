@@ -1706,3 +1706,25 @@ body.is-smart-tv #tv-video {
 .viewer-counter .vc-ch{flex-basis:100%;font-size:11px;color:#c9a86a}
 .viewer-counter .vc-ch:empty{display:none}
 @media (max-width:600px){.viewer-counter{top:auto;bottom:10px;right:10px;font-size:11px}.viewer-counter .vc-total{font-size:15px}}
+
+/* v4.8: nézettségi statisztika – Videoton kijelző stílus */
+.vs-box { max-width: 900px; max-height: 90vh; }
+.vs-body { padding: 14px 18px; overflow-y: auto; font-family: 'Share Tech Mono', monospace; color: #ffeedd; font-size: .85rem; }
+.vs-pin { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.vs-pin input { background: #0b0a08; border: 1px solid #4a3b33; color: #ffb347; padding: 6px 10px; font-family: inherit; width: 140px; }
+.vs-btn { background: #3a2b22; border: 1px solid #ff8c1a; color: #ffb347; padding: 6px 12px; cursor: pointer; font-family: inherit; }
+.vs-btn:hover { background: #ff8c1a; color: #111; }
+.vs-sec { margin: 14px 0 6px; color: #ff8c1a; letter-spacing: 2px; border-bottom: 1px dashed #4a3b33; padding-bottom: 3px; }
+.vs-kpis { display: flex; flex-wrap: wrap; gap: 8px; }
+.vs-kpi { background: #0b0a08; border: 1px solid #2e2621; padding: 8px 12px; min-width: 120px; }
+.vs-kpi b { display: block; font-size: 1.5rem; color: #ffb347; text-shadow: 0 0 8px rgba(255,140,26,.6); }
+.vs-table { width: 100%; border-collapse: collapse; background: #0b0a08; }
+.vs-table th, .vs-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #1f1a16; vertical-align: top; }
+.vs-table th { color: #c9a27a; font-weight: normal; }
+.vs-table td.n { text-align: right; color: #ffb347; }
+.vs-bar { height: 6px; background: linear-gradient(90deg,#ff8c1a,#ffb347); box-shadow: 0 0 6px rgba(255,140,26,.6); }
+.vs-dev { border: 1px solid #2e2621; background: #0b0a08; padding: 6px 10px; margin-bottom: 6px; }
+.vs-dev summary { cursor: pointer; color: #ffeedd; }
+.vs-dev .vs-id { color: #7fd4ff; }
+.vs-muted { color: #8a7a6a; }
+.vs-live { color: #6f6; }

@@ -1,4 +1,4 @@
-# ZsirafVision v4.7.2 – Cloudflare Worker (proxy + hibajelentő + stats)
+# ZsirafVision v4.8.0 – Cloudflare Worker (proxy + hibajelentő + stats)
 name = "zsirafvision-proxy"
 main = "worker.js"
 compatibility_date = "2024-11-01"

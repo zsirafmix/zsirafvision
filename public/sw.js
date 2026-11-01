@@ -4,7 +4,7 @@
  * Cache-First for static UI shell, Network-First for dynamic data, Pass-Through for live video streams
  */
 
-const CACHE_NAME = 'zsirafvision-v4.6.1';
+const CACHE_NAME = 'zsirafvision-v4.8.0';
 
 const STATIC_ASSETS = [
   './',

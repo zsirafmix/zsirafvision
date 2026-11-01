@@ -82,3 +82,12 @@ curl https://zsirafvision-proxy.zsirafvision.deno.net/   # OK - ZsirafVision pro
 A `deno.json` tartalmazza az org/app nevét. Helyi futtatás: `RENDER_SIGN_KEY=... deno run -A main.ts` (port 8000).
 Az `allowed_hosts.json` másolata a `deno-proxy/` mappában van – allowlist frissítésekor ezt is másold át.
 Új backend felvétele: `cloudflare-worker/wrangler.toml` → `PROXY_BACKENDS`, majd `wrangler deploy`.
+
+## v4.8.0 – nézettségi statisztika
+```bash
+cd cloudflare-worker
+npx wrangler secret put STATS_PIN      # PIN a statisztika panelhez
+npx wrangler deploy
+curl -s -H "X-Stats-Pin: $PIN" https://zsirafvision-proxy.gamsgoworld.workers.dev/api/viewstats?days=1
+```
+Nincs új binding: a meglévő `ViewerCounter` DO SQLite tárolóját használja (ingyenes csomag).

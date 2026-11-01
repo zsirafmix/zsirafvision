@@ -1,5 +1,5 @@
 /**
- * ZsirafVision v4.7.2 – Cloudflare Worker (proxy + hibajelentő + stats)
+ * ZsirafVision v4.8.0 – Cloudflare Worker (proxy + hibajelentő + stats)
  *
  * Végpontok:
  *   GET  /api/proxy?url=<stream>&ua=<ua>&ref=<referer>[&exp=&sig=]  – stream proxy, M3U8 átírás
@@ -8,6 +8,7 @@
  *   GET  /api/stats                        – állapot
  *   POST /api/heartbeat {sid, ch}          – v4.6: néző jelzés (Durable Object, memóriában)
  *   GET  /api/viewers                      – v4.6: {total, perChannel} az utolsó 2 percből
+ *   GET  /api/viewstats?days=30            – v4.8: nézettségi statisztika (CSAK PIN-nel: X-Stats-Pin: <STATS_PIN>)
  *   GET  /health                           – életjel
  *
  * Biztonság (v4.5):
@@ -18,11 +19,11 @@
  *   - Csak média tartalomtípus (m3u8, ts, m4s, aac, mp4, kulcs) mehet át; méret- és időkorlát.
  *   - IP-nkénti rate limit (proxy: memóriában, jelentés: KV), CORS csak a saját oldalnak, biztonsági fejlécek.
  *
- * Titkok (wrangler secret put): REPORT_TOKEN, RENDER_SIGN_KEY
+ * Titkok (wrangler secret put): REPORT_TOKEN, RENDER_SIGN_KEY, STATS_PIN (v4.8)
  */
 import HOSTS from '../public/allowed_hosts.json';
 
-const VERSION = '4.7.2';
+const VERSION = '4.8.0';
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 // v4.7: tartalék proxyk listája – env.PROXY_BACKENDS (JSON: [{name,url,priority}]) felülírja
 const DEFAULT_BACKENDS = [{ name: 'render', url: 'https://zsirafvision-proxy2.onrender.com', priority: 1 }];
@@ -104,7 +105,7 @@ function corsFor(request) {
       'Access-Control-Allow-Origin': o,
       Vary: 'Origin',
       'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Range, Authorization',
+      'Access-Control-Allow-Headers': 'Content-Type, Range, Authorization, X-Stats-Pin',
       'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
       'Access-Control-Max-Age': '86400',
     };
@@ -177,6 +178,8 @@ export default {
           return await handleHeartbeat(request, env);
         case '/api/viewers':
           return await handleViewers(request, env);
+        case '/api/viewstats':
+          return await handleViewStats(request, url, env);
         case '/api/stats':
           return json({
             status: 'ONLINE', version: VERSION, platform: 'cloudflare-workers',
@@ -425,7 +428,11 @@ async function handleHeartbeat(request, env) {
   if (!SID_RE.test(sid)) return json({ error: 'Hibás sid' }, 400);
   let ch = typeof b?.ch === 'string' ? b.ch.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60) : '';
   const stop = b?.stop === true;
-  const r = await counterStub(env).fetch('https://do/hb', { method: 'POST', body: JSON.stringify({ sid, ch, stop }) });
+  // v4.8: névtelen készülék-azonosító + UA-ból kinyert típus, ország (IP-t NEM tárolunk)
+  const dev = typeof b?.dev === 'string' && SID_RE.test(b.dev) ? b.dev : '';
+  const info = parseUA(request.headers.get('User-Agent') || '');
+  const country = (request.cf?.country || '').slice(0, 2);
+  const r = await counterStub(env).fetch('https://do/hb', { method: 'POST', body: JSON.stringify({ sid, ch, stop, dev, country, ...info }) });
   return json(await r.json());
 }
 async function handleViewers(request, env) {
@@ -434,8 +441,91 @@ async function handleViewers(request, env) {
   return json(await r.json());
 }
 
+function parseUA(ua) {
+  let type = 'PC', os = 'Egyéb', br = 'Egyéb';
+  if (/SmartTV|SMART-TV|Tizen|Web0S|webOS|HbbTV|BRAVIA|AFT[A-Z]|Android TV|GoogleTV|CrKey/i.test(ua)) type = 'TV';
+  else if (/iPad|Tablet/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) type = 'Tablet';
+  else if (/Mobi|iPhone|Android/i.test(ua)) type = 'Mobil';
+  if (/iPhone/.test(ua)) os = 'iPhone (iOS)';
+  else if (/iPad/.test(ua)) os = 'iPad (iOS)';
+  else if (/Android/.test(ua)) os = 'Android';
+  else if (/Tizen/i.test(ua)) os = 'Samsung Tizen';
+  else if (/Web0S|webOS/i.test(ua)) os = 'LG webOS';
+  else if (/Windows/.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/.test(ua)) os = 'macOS';
+  else if (/CrOS/.test(ua)) os = 'ChromeOS';
+  else if (/Linux/.test(ua)) os = 'Linux';
+  if (/Edg\//.test(ua)) br = 'Edge';
+  else if (/OPR\/|Opera/.test(ua)) br = 'Opera';
+  else if (/SamsungBrowser/.test(ua)) br = 'Samsung Internet';
+  else if (/Firefox\/|FxiOS/.test(ua)) br = 'Firefox';
+  else if (/CriOS|Chrome\//.test(ua)) br = 'Chrome';
+  else if (/Safari\//.test(ua)) br = 'Safari';
+  else if (/curl|node|bot|spider/i.test(ua)) br = 'Bot/egyéb';
+  return { type, os, br };
+}
+
+async function handleViewStats(request, url, env) {
+  if (request.method !== 'GET') return json({ error: 'Method Not Allowed' }, 405);
+  const pin = request.headers.get('X-Stats-Pin') || '';
+  if (!env.STATS_PIN || !safeEqual(pin, env.STATS_PIN)) return json({ error: 'Hibás PIN' }, 401);
+  const days = Math.min(Math.max(parseInt(url.searchParams.get('days') || '30', 10) || 30, 1), 30);
+  const r = await counterStub(env).fetch(`https://do/stats?days=${days}`);
+  return json(await r.json());
+}
+
+const STATS_KEEP_MS = 30 * 86400000;   // v4.8: 30 nap megőrzés
+const SESSION_GAP_MS = 3 * 60000;      // ennyi szünet után új nézési alkalom
+
 export class ViewerCounter {
-  constructor(state, env) { this.sessions = new Map(); }
+  constructor(state, env) {
+    this.sessions = new Map();
+    this.sql = state.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS watch (id INTEGER PRIMARY KEY AUTOINCREMENT, dev TEXT, ch TEXT, start INTEGER, last INTEGER, type TEXT, os TEXT, br TEXT, country TEXT)`);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS watch_dev ON watch(dev, last)`);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS watch_start ON watch(start)`);
+    this.sql.exec(`DELETE FROM watch WHERE dev LIKE 'testdev%'`); // teszt-sorok törlése
+    this.lastPrune = 0;
+  }
+  record(d) {
+    if (!d.dev || !d.ch) return;
+    const now = Date.now();
+    const row = this.sql.exec(`SELECT id, ch, last FROM watch WHERE dev = ? ORDER BY last DESC LIMIT 1`, d.dev).toArray()[0];
+    if (row && row.ch === d.ch && now - row.last < SESSION_GAP_MS) {
+      this.sql.exec(`UPDATE watch SET last = ? WHERE id = ?`, now, row.id);
+    } else {
+      this.sql.exec(`INSERT INTO watch (dev, ch, start, last, type, os, br, country) VALUES (?,?,?,?,?,?,?,?)`,
+        d.dev, d.ch, now, now, d.type || '', d.os || '', d.br || '', d.country || '');
+    }
+    if (now - this.lastPrune > 3600000) { this.lastPrune = now; this.sql.exec(`DELETE FROM watch WHERE last < ?`, now - STATS_KEEP_MS); }
+  }
+  stats(days) {
+    const since = Date.now() - days * 86400000;
+    const rows = this.sql.exec(`SELECT dev, ch, start, last, type, os, br, country FROM watch WHERE last >= ? ORDER BY start DESC LIMIT 5000`, since).toArray();
+    const devices = {}, channels = {}, daily = {};
+    const dayFmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Budapest', year: 'numeric', month: '2-digit', day: '2-digit' });
+    for (const r of rows) {
+      const dur = Math.max(r.last - r.start, 30000) / 1000; // min. 30 mp-nek számoljuk
+      const d = devices[r.dev] || (devices[r.dev] = { dev: r.dev, type: r.type, os: r.os, br: r.br, country: r.country, totalSec: 0, firstSeen: r.start, lastSeen: r.last, sessions: [] });
+      d.totalSec += dur; d.firstSeen = Math.min(d.firstSeen, r.start); d.lastSeen = Math.max(d.lastSeen, r.last);
+      if (d.sessions.length < 50) d.sessions.push({ ch: r.ch, start: r.start, end: r.last, sec: Math.round(dur) });
+      const c = channels[r.ch] || (channels[r.ch] = { ch: r.ch, totalSec: 0, devs: new Set(), sessions: 0 });
+      c.totalSec += dur; c.devs.add(r.dev); c.sessions++;
+      const day = dayFmt.format(new Date(r.start));
+      const dd = daily[day] || (daily[day] = { day, totalSec: 0, devs: new Set(), sessions: 0 });
+      dd.totalSec += dur; dd.devs.add(r.dev); dd.sessions++;
+    }
+    this.prune();
+    const now = [];
+    for (const [sid, v] of this.sessions) if (v.ch) now.push({ dev: v.dev || '', ch: v.ch, type: v.type || '', os: v.os || '', br: v.br || '', country: v.country || '', since: v.since || v.t });
+    return {
+      days, generatedAt: Date.now(), timeZone: 'Europe/Budapest', rows: rows.length,
+      current: now,
+      devices: Object.values(devices).map((d) => ({ ...d, totalSec: Math.round(d.totalSec) })).sort((a, b) => b.lastSeen - a.lastSeen),
+      channels: Object.values(channels).map((c) => ({ ch: c.ch, totalSec: Math.round(c.totalSec), viewers: c.devs.size, sessions: c.sessions })).sort((a, b) => b.totalSec - a.totalSec),
+      daily: Object.values(daily).map((d) => ({ day: d.day, totalSec: Math.round(d.totalSec), viewers: d.devs.size, sessions: d.sessions })).sort((a, b) => b.day.localeCompare(a.day)),
+    };
+  }
   prune() {
     const lim = Date.now() - VIEWER_TTL_MS;
     for (const [k, v] of this.sessions) if (v.t < lim) this.sessions.delete(k);
@@ -449,9 +539,18 @@ export class ViewerCounter {
   async fetch(request) {
     const u = new URL(request.url);
     if (u.pathname === '/hb') {
-      const { sid, ch, stop } = await request.json();
+      const d = await request.json();
+      const { sid, ch, stop } = d;
       if (stop) this.sessions.delete(sid);
-      else if (this.sessions.has(sid) || this.sessions.size < 20000) this.sessions.set(sid, { ch, t: Date.now() });
+      else if (this.sessions.has(sid) || this.sessions.size < 20000) {
+        const prev = this.sessions.get(sid);
+        const since = prev && prev.ch === ch ? prev.since : Date.now();
+        this.sessions.set(sid, { ch, t: Date.now(), since, dev: d.dev, type: d.type, os: d.os, br: d.br, country: d.country });
+        try { this.record(d); } catch (e) {}
+      }
+    } else if (u.pathname === '/stats') {
+      const days = parseInt(u.searchParams.get('days') || '30', 10) || 30;
+      return new Response(JSON.stringify(this.stats(days)), { headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify(this.summary()), { headers: { 'Content-Type': 'application/json' } });
   }

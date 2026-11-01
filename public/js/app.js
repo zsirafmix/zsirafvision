@@ -1384,6 +1384,13 @@
     const selectedCategory = activePill ? activePill.dataset.category : 'ALL';
     const query = searchInput.value.toLowerCase().trim();
 
+    // v4.8: rejtett nézettségi statisztika
+    if (query === 'stat') {
+      searchInput.value = '';
+      if (window.zvOpenViewStats) window.zvOpenViewStats();
+      return;
+    }
+
     // Check for secret XXX query
     if (query === 'xxx' || query === ':xxx') {
       if (!adultChannels) {
@@ -1759,7 +1766,7 @@
       return;
     }
 
-    if (document.activeElement === searchInput || document.activeElement === reportUserNote || document.activeElement === helpSearchInput) {
+    if (document.activeElement === searchInput || (document.activeElement && document.activeElement.id === 'vs-pin-input') || document.activeElement === reportUserNote || document.activeElement === helpSearchInput) {
       if (e.key === 'Escape') {
         closeSidebars();
         closeReportModal();
@@ -1972,6 +1979,72 @@
   // -------------------------------------------------------------------------
   // v4.6: Élő nézőszámláló (anonim munkamenet-azonosító, 60 mp-es jelzés)
   // -------------------------------------------------------------------------
+
+  // v4.8: névtelen, tartós készülék-azonosító (localStorage)
+  function zvDeviceId() {
+    let d = null;
+    try { d = localStorage.getItem('zv_dev'); } catch (e) {}
+    if (!d || !/^[A-Za-z0-9_-]{16,64}$/.test(d)) {
+      const a = new Uint8Array(12); crypto.getRandomValues(a);
+      d = Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+      try { localStorage.setItem('zv_dev', d); } catch (e) {}
+    }
+    return d;
+  }
+
+  // v4.8: nézettségi statisztika panel (keresőbe: stat)
+  (function viewStats() {
+    const modal = document.getElementById('viewstats-modal');
+    if (!modal) return;
+    const form = document.getElementById('vs-pin-form');
+    const pinIn = document.getElementById('vs-pin-input');
+    const out = document.getElementById('vs-content');
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const tf = new Intl.DateTimeFormat('hu-HU', { timeZone: 'Europe/Budapest', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const t = (ms) => tf.format(new Date(ms));
+    const dur = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} ó ${m} p` : m ? `${m} p ${s % 60} mp` : `${s} mp`; };
+    const flag = (cc) => cc && /^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map((c) => 127397 + c.charCodeAt(0))) + ' ' + cc : '?';
+    const devLabel = (d) => `${esc(d.type || '?')} · ${esc(d.os || '?')} · ${esc(d.br || '?')} · ${flag(d.country)}`;
+    const myDev = zvDeviceId();
+    const render = (d) => {
+      const totalSec = d.daily.reduce((a, x) => a + x.totalSec, 0);
+      const maxCh = d.channels.length ? d.channels[0].totalSec : 1;
+      let h = `<div class="vs-kpis">
+        <div class="vs-kpi">MOST NÉZI<b class="vs-live">${d.current.length}</b></div>
+        <div class="vs-kpi">KÉSZÜLÉK (${d.days} NAP)<b>${d.devices.length}</b></div>
+        <div class="vs-kpi">ÖSSZES NÉZÉS<b>${dur(totalSec)}</b></div>
+        <div class="vs-kpi">CSATORNÁK<b>${d.channels.length}</b></div></div>`;
+      h += `<div class="vs-sec">▶ MOST NÉZIK</div>`;
+      h += d.current.length ? `<table class="vs-table"><tr><th>Készülék</th><th>Csatorna</th><th>Óta</th></tr>${d.current.map((c) => `<tr><td><span class="vs-id">${esc((c.dev || '—').slice(0, 6))}</span> ${devLabel(c)}</td><td>${esc(c.ch)}</td><td>${t(c.since)}</td></tr>`).join('')}</table>` : `<div class="vs-muted">Most senki.</div>`;
+      h += `<div class="vs-sec">★ CSATORNA TOPLISTA</div><table class="vs-table"><tr><th>#</th><th>Csatorna</th><th>Nézési idő</th><th>Nézők</th><th>Alkalom</th><th></th></tr>${d.channels.slice(0, 30).map((c, i) => `<tr><td>${i + 1}</td><td>${esc(c.ch)}</td><td class="n">${dur(c.totalSec)}</td><td class="n">${c.viewers}</td><td class="n">${c.sessions}</td><td style="width:25%"><div class="vs-bar" style="width:${Math.max(2, Math.round(c.totalSec / maxCh * 100))}%"></div></td></tr>`).join('')}</table>`;
+      h += `<div class="vs-sec">▦ NAPI ÖSSZESÍTŐ</div><table class="vs-table"><tr><th>Nap</th><th>Nézési idő</th><th>Készülék</th><th>Alkalom</th></tr>${d.daily.map((x) => `<tr><td>${esc(x.day)}</td><td class="n">${dur(x.totalSec)}</td><td class="n">${x.viewers}</td><td class="n">${x.sessions}</td></tr>`).join('')}</table>`;
+      h += `<div class="vs-sec">◉ KÉSZÜLÉKEK (ki, mit, mikor, meddig)</div>`;
+      h += d.devices.map((v) => `<details class="vs-dev"><summary><span class="vs-id">#${esc(v.dev.slice(0, 6))}</span>${v.dev === myDev ? ' (ez a készülék)' : ''} ${devLabel(v)} — ${dur(v.totalSec)} · utoljára ${t(v.lastSeen)}</summary>
+        <table class="vs-table"><tr><th>Csatorna</th><th>Kezdés</th><th>Időtartam</th></tr>${v.sessions.map((s) => `<tr><td>${esc(s.ch)}</td><td>${t(s.start)}</td><td class="n">${dur(s.sec)}</td></tr>`).join('')}</table></details>`).join('') || '<div class="vs-muted">Még nincs adat.</div>';
+      h += `<div class="vs-muted" style="margin-top:10px">Időzóna: Budapest · megőrzés 30 nap · IP-címet nem tárolunk · frissítve ${t(d.generatedAt)}</div>`;
+      out.innerHTML = h;
+    };
+    const load = async (pin) => {
+      out.innerHTML = '<div class="vs-muted">Betöltés...</div>';
+      try {
+        const r = await fetch(`${PROXY_BASE}/api/viewstats?days=30`, { headers: { 'X-Stats-Pin': pin } });
+        if (r.status === 401) { try { localStorage.removeItem('zv_stats_pin'); } catch (e) {} form.style.display = ''; out.innerHTML = '<div style="color:#f66">Hibás PIN.</div>'; return; }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        try { localStorage.setItem('zv_stats_pin', pin); } catch (e) {}
+        form.style.display = 'none';
+        render(await r.json());
+      } catch (e) { out.innerHTML = `<div style="color:#f66">Hiba: ${esc(e.message)}</div>`; }
+    };
+    form.addEventListener('submit', (e) => { e.preventDefault(); const p = pinIn.value.trim(); if (p) load(p); });
+    document.getElementById('btn-close-viewstats').addEventListener('click', () => modal.classList.remove('open'));
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+    window.zvOpenViewStats = () => {
+      modal.classList.add('open');
+      let pin = null; try { pin = localStorage.getItem('zv_stats_pin'); } catch (e) {}
+      if (pin) load(pin); else { form.style.display = ''; out.innerHTML = ''; pinIn.value = ''; setTimeout(() => pinIn.focus(), 50); }
+    };
+  })();
+
   (function viewerCounter() {
     if (!PROXY_CONFIGURED) return;
     const vEl = document.getElementById('tv-video');
@@ -1984,6 +2057,7 @@
       sid = Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
       try { sessionStorage.setItem('zv_sid', sid); } catch (e) {}
     }
+    const dev = zvDeviceId();
     const chName = () => ((channels[currentChannelIndex] || {}).name || '').slice(0, 60);
     let last = null;
     const render = (d) => {
@@ -1998,7 +2072,7 @@
     };
     const watching = () => !vEl.paused && !vEl.ended && document.visibilityState === 'visible';
     const send = (stop = false) => {
-      const body = JSON.stringify({ sid, ch: chName(), stop });
+      const body = JSON.stringify({ sid, dev, ch: chName(), stop });
       if (stop && navigator.sendBeacon) {
         try { navigator.sendBeacon(`${PROXY_BASE}/api/heartbeat`, new Blob([body], { type: 'text/plain' })); return; } catch (e) {}
       }

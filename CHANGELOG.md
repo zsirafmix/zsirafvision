@@ -8,6 +8,16 @@ Dátumok: Europe/Budapest időzóna.
 > A v3.0–v4.1 bejegyzések a korábbi fejlesztési napló alapján készültek; ezekhez nincs külön commit/tag.
 
 
+## [4.8.0] – 2026-11-01
+### Új
+- **Nézettségi statisztika:** a csatornakeresőbe `stat`-ot írva megnyílik a 📊 panel (PIN-nel védve). Tartalma: most nézők, csatorna toplista (nézési idő, nézők, alkalmak), napi összesítő, készülékenként (névtelen azonosító, típus/OS/böngésző, ország) melyik csatornát mikor kezdte és meddig nézte. Időzóna: Europe/Budapest.
+- Heartbeat bővítve: `dev` (tartós, véletlen készülék-azonosító localStorage-ban, `zv_dev`). A Worker a User-Agentből csak a típust/OS-t/böngészőt menti, az országot a `cf.country`-ból. **IP-címet nem tárol.**
+- Tárolás: a meglévő `ViewerCounter` Durable Object SQLite tárolója (`watch` tábla), 30 napos megőrzés (óránkénti törlés). 3 percnél hosszabb szünet vagy csatornaváltás = új nézési alkalom.
+- Új végpont: `GET /api/viewstats?days=1..30`, fejléc `X-Stats-Pin: <STATS_PIN>` (Worker secret; érték: `/workspace/zv-secrets.txt` a gittelő gépen). Rossz PIN → 401.
+### Változott
+- Verzió 4.8.0 mindenhol; service worker cache `zsirafvision-v4.8.0`; a súgó verziócímkéje frissítve.
+- A Worker újratelepítve (benne a v4.7.2 utáni komment-módosítás is).
+
 ## [4.7.2] – 2026-10-31
 ### Javítva
 - **Nem ment a TV:** mindhárom ingyenes proxy leállt (Render 503 – elfogyott az 5 GB; Deno USAGE_EXCEEDED; Back4app ideiglenes címe lejárt).

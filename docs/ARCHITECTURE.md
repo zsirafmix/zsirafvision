@@ -50,3 +50,11 @@ böngésző ──GET  /api/viewers (45 mp)────────────�
 
 ## v4.7.0 – proxy failover
 Worker → `PROXY_BACKENDS` (prioritás + körbeforgatás) → server.py példányok (Render, …). Egészség: cron 10 percenként, állapot KV `backend-health`. Részletek: PROXY_BACKENDS.md.
+
+## v4.8.0 – nézettségi statisztika
+```
+böngésző ──POST /api/heartbeat {sid,dev,ch}──▶ Worker (UA → típus/OS/böngésző, cf.country; IP nem) ──▶ DO "ViewerCounter"
+                                                     DO SQLite tábla `watch`(dev, ch, start, last, type, os, br, country), 30 nap
+admin ──GET /api/viewstats (X-Stats-Pin)──▶ Worker ──▶ DO /stats → {current, devices, channels, daily}
+```
+Ugyanazon készülék + csatorna heartbeatje 3 percen belül a meglévő sort hosszabbítja, különben új sor (nézési alkalom).

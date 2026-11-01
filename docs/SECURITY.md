@@ -40,3 +40,6 @@ Biztonsági hibát kérjük ne nyilvános issue-ban, hanem privát üzenetben (G
 - Adatvédelem: a `sid` véletlen (crypto.getRandomValues, 128 bit), csak `sessionStorage`-ban él, lapbezárással megszűnik; IP-t, User-Agentet nem tárolunk, semmi nem kerül lemezre.
 - A számot hamis jelzésekkel felfelé lehet torzítani (korlátozott mértékben) – ez csak kijelző, semmilyen döntés nem épül rá.
 - CSP változatlan: a `connect-src https:` már engedi a Worker hívását, inline script nincs.
+
+## v4.8.0 – statisztika
+- `/api/viewstats` csak `X-Stats-Pin` fejléccel (Worker secret `STATS_PIN`, időzítés-biztos összehasonlítás). IP-cím nem kerül tárolásra, csak UA-ból kinyert típus/OS/böngésző és ország; 30 nap után törlés.

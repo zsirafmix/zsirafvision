@@ -178,6 +178,7 @@ A teljes, verziónkénti változásnapló: **[CHANGELOG.md](CHANGELOG.md)** · k
 
 | Verzió | Dátum | Fő változás |
 |---|---|---|
+| v4.8.0 | 2026-11-01 | Nézettségi statisztika (`stat` a keresőben, `/api/viewstats`, PIN) |
 | v4.6.1 | 2026-10-30 | Élő nézőszámláló (Durable Object, `/api/heartbeat`, `/api/viewers`) |
 | v4.5.1 | 2026-10-30 | 9 tartósan halott csatorna eltávolítva (122 csatorna) |
 | v4.5 | 2026-10-30 | Biztonsági csomag (allowlist, aláírt URL-ek, CSP/SRI), dokumentáció |
@@ -209,6 +210,12 @@ A TV mellett (jobb felső sarok, mobilon jobb alul) látszik, hányan néznek é
 - **Android (Chrome):** ⋮ menü → *Alkalmazás telepítése* / *Hozzáadás a kezdőképernyőhöz*.
 - Ha egy régebbi ikon nem indul: töröld, frissítsd az oldalt a böngészőben, és add hozzá újra.
 
+
+## v4.8.0 – Nézettségi statisztika
+- A csatornakeresőbe írd be: `stat` → 📊 panel. Első megnyitáskor PIN kell (a böngésző megjegyzi; rossz PIN esetén újra kéri).
+- PIN: Worker secret `STATS_PIN` (`npx wrangler secret put STATS_PIN`); az érték a `/workspace/zv-secrets.txt` fájlban van, a repóban nincs.
+- Mutatja: most nézők, csatorna toplista, napi összesítő, készülékenként a nézési alkalmak (csatorna, kezdés, időtartam). Névtelen készülék-azonosító, nincs IP-tárolás, 30 nap megőrzés.
+- API: `curl -H "X-Stats-Pin: $PIN" https://zsirafvision-proxy.gamsgoworld.workers.dev/api/viewstats?days=7`
 
 ## v4.7.2 – Hetzner proxy
 Mindhárom ingyenes proxy kimerült, ezért új elsődleges backend: Hetzner VPS (https://2-31-130-85.sslip.io, 8,24 EUR/hó). Render és Deno tartalékként (2-es prioritás). Lásd `docs/PROXY_BACKENDS.md`.
