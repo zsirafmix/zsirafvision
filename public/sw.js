@@ -4,14 +4,14 @@
  * Cache-First for static UI shell, Network-First for dynamic data, Pass-Through for live video streams
  */
 
-const CACHE_NAME = 'zsirafvision-v4.8.0';
+const CACHE_NAME = 'zsirafvision-v4.8.1';
 
 const STATIC_ASSETS = [
   './',
   './index.html',
   './remote.html',
   './css/style.css?v=4.6.1',
-  './js/app.js?v=4.6.1',
+  './js/app.js?v=4.8.1',
   './js/i18n.js?v=4.6.1',
   './js/remote.js?v=4.6.1',
   './js/paho-mqtt.min.js',
@@ -56,7 +56,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // CDN, proxy, API, stream: böngészőre bízva
-  if (/\.(m3u8|ts|mp4)$/.test(url.pathname) || url.pathname.includes('/api/')) return;
+  if (/\.(m3u8|ts|mp4)$/.test(url.pathname) || url.pathname.includes('/api/') || url.pathname.endsWith('/epg.json')) return;
 
   if (req.mode === 'navigate') {
     event.respondWith((async () => {

@@ -872,11 +872,39 @@
   // ==========================================================================
   // EPG / Műsorújság Logic
   // ==========================================================================
+  let epgLoadedAt = 0;
+
+  function parseEpgTimestamp(raw) {
+    if (!raw || typeof raw !== 'string') return NaN;
+    const m = raw.trim().match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-])(\d{2})(\d{2}))?$/);
+    if (!m) return NaN;
+    const utcMs = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    if (!m[7]) return utcMs;
+    const offsetMin = (+m[8] * 60 + +m[9]) * (m[7] === '-' ? -1 : 1);
+    return utcMs - offsetMin * 60000;
+  }
+
+  function formatEpgHm(ms) {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function normEpgKey(name) {
+    return String(name || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .replace(/[^a-z0-9+]+/g, ' ')
+      .trim();
+  }
+
   async function loadEpgDatabase() {
     try {
-      const res = await fetch(`epg.json?t=${Date.now()}`);
+      const res = await fetch(`epg.json?t=${Date.now()}`, { cache: 'no-store' });
       if (res.ok) {
         epgDatabase = await res.json();
+        epgLoadedAt = Date.now();
         updateEpgForCurrentChannel();
       }
     } catch (e) {
@@ -892,77 +920,127 @@
     epgChannelName.textContent = channel.name;
     epgProgramsList.innerHTML = '';
 
-    // Search programs for channel
-    let programs = epgDatabase[channel.name];
-    if (!programs) {
-      // Try loose match
+    // Search programs for channel (exact match first, then normalized exact match)
+    let rawPrograms = Array.isArray(epgDatabase[channel.name]) ? epgDatabase[channel.name] : null;
+    if (!rawPrograms && sourceSelect.value !== 'WORLD' && channels !== adultChannels) {
+      const targetNorm = normEpgKey(channel.name);
       for (const [k, v] of Object.entries(epgDatabase)) {
-        if (k.toLowerCase().includes(channel.name.toLowerCase()) || channel.name.toLowerCase().includes(k.toLowerCase())) {
-          programs = v;
+        if (!Array.isArray(v)) continue;
+        if (k.toLowerCase() === channel.name.toLowerCase() || (targetNorm && normEpgKey(k) === targetNorm)) {
+          rawPrograms = v;
           break;
         }
       }
     }
 
-    // If no static XMLTV data, dynamically generate a realistic, rich schedule!
+    let programs = null;
+    let hasDatedPrograms = false;
+    const nowMs = Date.now();
+
+    if (rawPrograms && rawPrograms.length) {
+      const dated = [];
+      for (const p of rawPrograms) {
+        const sMs = parseEpgTimestamp(p.start_raw);
+        const eMs = parseEpgTimestamp(p.stop_raw);
+        if (!isNaN(sMs) && !isNaN(eMs) && eMs > sMs) {
+          dated.push({
+            ...p,
+            _startMs: sMs,
+            _stopMs: eMs,
+            start: formatEpgHm(sMs),
+            stop: formatEpgHm(eMs),
+          });
+        }
+      }
+
+      if (dated.length) {
+        const nowDate = new Date(nowMs);
+        const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+        const todayEnd = todayStart + 24 * 3600000;
+        const windowEnd = nowDate.getHours() >= 21 ? todayEnd + 6 * 3600000 : todayEnd;
+        const filtered = dated.filter((p) => p._stopMs > todayStart && p._startMs < windowEnd);
+        if (filtered.length && filtered.some((p) => p._stopMs > nowMs)) {
+          programs = filtered;
+          hasDatedPrograms = true;
+        }
+      } else {
+        programs = rawPrograms;
+      }
+    }
+
+    // If no fresh static XMLTV data, dynamically generate a realistic, rich schedule!
     if ((!programs || !programs.length) && window.ZsirafI18N && window.ZsirafI18N.generateSchedule) {
       programs = window.ZsirafI18N.generateSchedule(channel, currentLang);
+      hasDatedPrograms = false;
     }
 
     if (programs && programs.length) {
-      // Find currently playing program based on local time
-      const now = new Date();
-      const currentMin = now.getHours() * 60 + now.getMinutes();
-
       let activeIndex = -1;
+      let scrollTargetIndex = -1;
 
-      // 1. First pass: exact interval match
-      for (let i = 0; i < programs.length; i++) {
-        const p = programs[i];
-        if (!p.start || !p.stop) continue;
-        const [sh, sm] = p.start.split(':').map(Number);
-        const [eh, em] = p.stop.split(':').map(Number);
-        if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) continue;
-
-        const startMin = sh * 60 + sm;
-        const stopMin = eh * 60 + em;
-
-        if (stopMin > startMin) {
-          // Daytime / normal slot within same day
-          if (currentMin >= startMin && currentMin < stopMin) {
-            activeIndex = i;
-            break;
-          }
-        } else {
-          // Midnight rollover (e.g. 23:30 - 01:00)
-          if (currentMin >= startMin || currentMin < stopMin) {
-            activeIndex = i;
-            break;
-          }
-        }
-      }
-
-      // 2. Second pass fallback if gaps in schedule or past the last show
-      if (activeIndex === -1) {
+      if (hasDatedPrograms) {
         for (let i = 0; i < programs.length; i++) {
           const p = programs[i];
-          if (!p.stop) continue;
+          if (nowMs >= p._startMs && nowMs < p._stopMs) {
+            activeIndex = i;
+            break;
+          }
+          if (scrollTargetIndex === -1 && p._stopMs > nowMs) {
+            scrollTargetIndex = i;
+          }
+        }
+      } else {
+        const now = new Date(nowMs);
+        const currentMin = now.getHours() * 60 + now.getMinutes();
+
+        // 1. First pass: exact interval match
+        for (let i = 0; i < programs.length; i++) {
+          const p = programs[i];
+          if (!p.start || !p.stop) continue;
+          const [sh, sm] = p.start.split(':').map(Number);
           const [eh, em] = p.stop.split(':').map(Number);
-          if (isNaN(eh) || isNaN(em)) continue;
+          if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) continue;
+
+          const startMin = sh * 60 + sm;
           const stopMin = eh * 60 + em;
-          if (stopMin > currentMin) {
+
+          if (stopMin > startMin) {
+            if (currentMin >= startMin && currentMin < stopMin) {
+              activeIndex = i;
+              break;
+            }
+          } else if (currentMin >= startMin || currentMin < stopMin) {
             activeIndex = i;
             break;
           }
         }
+
+        // 2. Second pass fallback if gaps in schedule or past the last show
+        if (activeIndex === -1) {
+          for (let i = 0; i < programs.length; i++) {
+            const p = programs[i];
+            if (!p.stop) continue;
+            const [eh, em] = p.stop.split(':').map(Number);
+            if (isNaN(eh) || isNaN(em)) continue;
+            const stopMin = eh * 60 + em;
+            if (stopMin > currentMin) {
+              activeIndex = i;
+              break;
+            }
+          }
+        }
+
+        // 3. Ultimate fallback: default to first program
+        if (activeIndex === -1) {
+          activeIndex = 0;
+        }
       }
 
-      // 3. Ultimate fallback: default to first program
-      if (activeIndex === -1) {
-        activeIndex = 0;
+      if (scrollTargetIndex === -1) {
+        scrollTargetIndex = activeIndex !== -1 ? activeIndex : 0;
       }
 
-      let activeElement = null;
+      let scrollElement = null;
 
       programs.forEach((p, idx) => {
         const isActive = (idx === activeIndex);
@@ -988,15 +1066,15 @@
         }
 
         epgProgramsList.appendChild(item);
-        if (isActive) {
-          activeElement = item;
+        if (idx === scrollTargetIndex) {
+          scrollElement = item;
         }
       });
 
-      // Smooth scroll to currently playing program so user immediately sees it
-      if (activeElement) {
+      // Smooth scroll to currently playing (or next upcoming) program so user immediately sees it
+      if (scrollElement) {
         setTimeout(() => {
-          activeElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          scrollElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         }, 100);
       }
     } else {
@@ -1700,6 +1778,10 @@
     closeSidebars();
     epgSidebar.classList.add('open');
     sidebarBackdrop.classList.add('active');
+    updateEpgForCurrentChannel();
+    if (Date.now() - epgLoadedAt > 30 * 60 * 1000) {
+      loadEpgDatabase();
+    }
   });
 
   btnCloseEpg.addEventListener('click', closeSidebars);
@@ -1956,13 +2038,23 @@
 
   loadChannels();
 
+  // Keep live EPG highlight & remote epg.json fresh across long sessions
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (Date.now() - epgLoadedAt > 30 * 60 * 1000) {
+      loadEpgDatabase();
+    } else if (epgSidebar.classList.contains('open')) {
+      updateEpgForCurrentChannel();
+    }
+  }, 60000);
+
   // Service Worker Registration for PWA (v4.3)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('sw.js?v=4.6.1').then((reg) => {
-        console.log('[ZsirafVision v4.6.1] Service Worker regisztrálva:', reg.scope);
+      navigator.serviceWorker.register('sw.js?v=4.8.1').then((reg) => {
+        console.log('[ZsirafVision v4.8.1] Service Worker regisztrálva:', reg.scope);
       }).catch((err) => {
-        console.warn('[ZsirafVision v4.6.1] Service Worker hiba:', err);
+        console.warn('[ZsirafVision v4.8.1] Service Worker hiba:', err);
       });
     });
   }
